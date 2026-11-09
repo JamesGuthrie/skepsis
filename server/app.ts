@@ -7,6 +7,7 @@
  */
 
 import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
 import { HTTPException } from 'hono/http-exception'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { zValidator } from '@hono/zod-validator'
@@ -24,6 +25,8 @@ import { loadTheme, saveTheme, themeBootScript } from '../core/settings.ts'
 import { newToken, sendGate, tokenMatches } from './gate.ts'
 import { buildPayload, oneAtATime } from '../core/send.ts'
 import type { SendPayload, SendResult } from '../core/send.ts'
+import { Threads } from './threads.ts'
+import type { ReplyToken } from '../core/reply.ts'
 import {
   viewedRequestSchema,
   viewedDeleteSchema,
@@ -31,17 +34,22 @@ import {
   commentRequestSchema,
   commentDeleteSchema,
   sendRequestSchema,
+  followUpRequestSchema,
+  replyRequestSchema,
   fileContentsQuerySchema,
   themeRequestSchema,
 } from '../shared/schemas.ts'
-import { DEFAULT_TAB_SIZE, TOKEN_HEADER } from '../shared/types.ts'
+import type { SendRequest } from '../shared/schemas.ts'
+import { DEFAULT_TAB_SIZE, REPLY_TOKEN_HEADER, TOKEN_HEADER } from '../shared/types.ts'
 import type {
+  CommentId,
   DiffHashResponse,
   DiffResponse,
   FileContentsResponse,
   OkResponse,
   ErrorResponse,
   ThemeResponse,
+  ThreadsResponse,
 } from '../shared/types.ts'
 
 export interface BuildOptions {
@@ -54,6 +62,8 @@ export interface BuildOptions {
   /** Delivers a comment the page sends. Unset, /api/send doesn't exist and
    *  the page has no Send button. */
   send?: ((payload: SendPayload) => Promise<SendResult>) | null
+  /** With --replies: lets the agent answer sent comments in the page */
+  replies?: { skepsis: readonly string[]; serverUrl: () => string } | null
   /** Default true: API requests need the per-run token, and /api/send needs
    *  a loopback Host and a matching Origin. False when a host application
    *  checks requests before they get here */
@@ -100,14 +110,19 @@ export async function buildApp(opts: BuildOptions): Promise<App> {
 
   const app = new Hono()
   const token = guard ? newToken() : null
+  const replyToken = send && opts.replies ? (newToken() as ReplyToken) : null
 
   // Every API call must carry the token (see tokenMatches). The theme boot
   // script is the exception: a <script src> can't send a header, and all it
-  // gives away is the theme.
+  // gives away is the theme. So is the agent's reply, which carries the reply
+  // token instead.
   app.use('/api/*', async (c, next) => {
     if (
       token === null ||
       c.req.path === '/api/theme.js' ||
+      (replyToken &&
+        c.req.method === 'POST' &&
+        /^\/api\/threads\/[^/]+\/replies$/.test(c.req.path)) ||
       tokenMatches(c.req.header(TOKEN_HEADER), token)
     )
       return next()
@@ -144,7 +159,7 @@ export async function buildApp(opts: BuildOptions): Promise<App> {
       fileHashes,
       patchHash: patchHash(patch),
       poll,
-      send: !!send,
+      send: send ? { replies: replyToken !== null } : null,
       tabSize,
       viewed,
       commentSyntaxes,
@@ -215,30 +230,106 @@ export async function buildApp(opts: BuildOptions): Promise<App> {
 
   // Calls `send`, which for the CLI runs a command, so only the page may call
   // it (see gate.ts).
+  const threads = new Threads()
   if (send) {
     const sendInOrder = oneAtATime(send)
+    const gate = createMiddleware(async (c, next) => {
+      const headers = {
+        host: c.req.header('host'),
+        origin: c.req.header('origin'),
+      }
+      if (guard && !sendGate(headers))
+        return c.json({ error: 'forbidden' } satisfies ErrorResponse, 403)
+      await next()
+    })
+
+    const deliver = (
+      comment: SendRequest,
+      thread: { id: CommentId; followUp: boolean },
+    ): Promise<SendResult> => {
+      const replies =
+        opts.replies && replyToken
+          ? {
+              server: opts.replies.serverUrl(),
+              token: replyToken,
+              skepsis: opts.replies.skepsis,
+            }
+          : null
+      return sendInOrder(buildPayload(diffSource, cwd, comment, thread, replies))
+    }
+
+    app.post('/api/send', gate, zValidator('json', sendRequestSchema), async (c) => {
+      // The blob comes from the page with the lines and excerpt, so all
+      // three describe the version on screen even if the file has changed
+      // since. Nothing here awaits before sendInOrder, so sends queue up in
+      // the order they arrive.
+      const comment = c.req.valid('json')
+      const id = threads.nextId()
+      const r = await deliver(comment, { id, followUp: false })
+      if (!r.ok) return c.json({ error: r.error } satisfies ErrorResponse, 502)
+      threads.open(id, comment)
+      return c.json({ ok: true } satisfies OkResponse)
+    })
+
     app.post(
-      '/api/send',
-      async (c, next) => {
-        const headers = {
-          host: c.req.header('host'),
-          origin: c.req.header('origin'),
-        }
-        if (guard && !sendGate(headers))
-          return c.json({ error: 'forbidden' } satisfies ErrorResponse, 403)
-        await next()
-      },
-      zValidator('json', sendRequestSchema),
+      '/api/threads/:id/messages',
+      gate,
+      zValidator('json', followUpRequestSchema),
       async (c) => {
-        // The blob comes from the page with the lines and excerpt, so all
-        // three describe the version on screen even if the file has changed
-        // since. Nothing here awaits before sendInOrder, so sends queue up in
-        // the order they arrive.
-        const r = await sendInOrder(buildPayload(diffSource, cwd, c.req.valid('json')))
+        const id = c.req.param('id')
+        const comment = threads.comment(id)
+        if (!comment)
+          return c.json({ error: `No sent comment ${id}` } satisfies ErrorResponse, 404)
+        const { text } = c.req.valid('json')
+        const r = await deliver(
+          { ...comment, text },
+          { id: id as CommentId, followUp: true },
+        )
         if (!r.ok) return c.json({ error: r.error } satisfies ErrorResponse, 502)
+        threads.add(id, { from: 'reviewer', text })
         return c.json({ ok: true } satisfies OkResponse)
       },
     )
+
+    // The page token doesn't reach this route (see the token middleware), so
+    // it checks the reply token itself.
+    if (replyToken)
+      app.post(
+        '/api/threads/:id/replies',
+        gate,
+        async (c, next) => {
+          if (!tokenMatches(c.req.header(REPLY_TOKEN_HEADER), replyToken))
+            return c.json(
+              { error: 'Wrong or missing reply token' } satisfies ErrorResponse,
+              403,
+            )
+          await next()
+        },
+        zValidator('json', replyRequestSchema),
+        (c) => {
+          const id = c.req.param('id')
+          const r = threads.add(id, { from: 'agent', text: c.req.valid('json').text })
+          if ('kind' in r)
+            return c.json(
+              {
+                error: `No comment ${id}: it was dismissed, or belongs to an earlier run of skepsis.`,
+              } satisfies ErrorResponse,
+              404,
+            )
+          return c.json({ ok: true } satisfies OkResponse)
+        },
+      )
+
+    app.get('/api/threads', (c) =>
+      c.json({ threads: threads.list() } satisfies ThreadsResponse),
+    )
+
+    app.delete('/api/threads/:id', (c) => {
+      const id = c.req.param('id')
+      if (!threads.delete(id))
+        return c.json({ error: `No sent comment ${id}` } satisfies ErrorResponse, 404)
+      return c.json({ ok: true } satisfies OkResponse)
+    })
   }
 
   app.delete('/api/comment', zValidator('json', commentDeleteSchema), async (c) => {

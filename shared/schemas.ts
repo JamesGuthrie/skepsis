@@ -48,6 +48,9 @@ export const sendRequestSchema = z.object({
   columns: z
     .tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])
     .nullable(),
+  /** The selected text at `columns`, for the page to show on the sent
+   *  comment. Not part of what --send delivers. */
+  quote: z.string().optional(),
   code: z
     .array(
       z.object({
@@ -93,8 +96,17 @@ export const fileContentsQuerySchema = z.object({
 
 export const themeRequestSchema = z.object({ theme: z.enum(THEME_MODES) })
 
+/** A follow-up from the reviewer on a sent comment's thread */
+export const followUpRequestSchema = z.object({ text: z.string().min(1) })
+
+/** The agent's answer on a sent comment's thread, from `skepsis --reply` */
+export const replyRequestSchema = z.object({ text: z.string().min(1) })
+
 // --- Request types (inferred from schemas) ---
 
 export type ViewedRequest = z.infer<typeof viewedRequestSchema>
 export type CommentRequest = z.infer<typeof commentRequestSchema>
 export type CommentDeleteRequest = z.infer<typeof commentDeleteSchema>
+export type SendRequest = z.infer<typeof sendRequestSchema>
+export type FollowUpRequest = z.infer<typeof followUpRequestSchema>
+export type ReplyRequest = z.infer<typeof replyRequestSchema>

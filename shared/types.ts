@@ -15,6 +15,37 @@ import type { FileCommentSyntax } from './reviewComments.ts'
  *  the token from the `#token=` fragment of the URL skepsis prints and opens. */
 export const TOKEN_HEADER = 'X-Skepsis-Token'
 
+/** The header `skepsis --reply` carries the per-run reply token in. It's a
+ *  separate token so the page's can't post replies and the agent's can't call
+ *  anything else. */
+export const REPLY_TOKEN_HEADER = 'X-Skepsis-Reply-Token'
+
+// --- Threads ---
+
+/** The server's name for a sent comment, unique within a run. The agent
+ *  answers by it, so it's short: `c1`, `c2`, ... */
+export type CommentId = string & { readonly __brand: 'CommentId' }
+
+export type Side = 'additions' | 'deletions'
+
+/** A sent comment and what followed it */
+export interface Thread {
+  id: CommentId
+  /** Null for a comment on the diff as a whole. The page always sends from
+   *  lines, but the --send contract allows one. */
+  anchor: { file: string; side: Side; lines: [number, number] } | null
+  /** The selected text, for a comment on part of the lines */
+  quote: string | null
+  /** The comment that opened the thread, from the reviewer */
+  text: string
+  /** Everything after it, in the order it arrived */
+  messages: { id: number; from: 'reviewer' | 'agent'; text: string }[]
+}
+
+export interface ThreadsResponse {
+  threads: Thread[]
+}
+
 // --- UI types ---
 
 /** Color scheme. 'system' follows the OS preference in the page and the
@@ -107,6 +138,9 @@ export interface SendInput {
    *  the text starts in line `lines[0]` and ends (exclusive) in `lines[1]`,
    *  0-based, in UTF-16 code units */
   columns: [number, number] | null
+  /** The selected text at `columns`, for the page to show on the sent
+   *  comment. Not part of what --send delivers. */
+  quote?: string
   /** An excerpt of `side`: the lines commented on and a little around them,
    *  as runs of consecutive lines. More than one where the diff hid lines in
    *  between. */
@@ -148,8 +182,9 @@ export interface DiffResponse {
   patchHash: string
   /** Whether the page should poll /api/diff-hash (off with --no-poll). */
   poll: boolean
-  /** Whether --send is set, so the comment box can send */
-  send: boolean
+  /** Null when the comment box can't send. With `replies` (--replies), the
+   *  agent can answer in the page, so there are replies to poll for. */
+  send: { replies: boolean } | null
   /** Tab width in columns, from --tab-size or SKEPSIS_TAB_SIZE */
   tabSize: number
   viewed: ViewedMap

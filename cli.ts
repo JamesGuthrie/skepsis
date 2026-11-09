@@ -17,6 +17,8 @@ import { buildDiffSource, detectVcs } from './core/diffSource.ts'
 import { urlOpenCommand } from './core/openCommand.ts'
 import { DEFAULT_TAB_SIZE, LOOPBACK } from './shared/types.ts'
 import type { DiffSource, PatchSource } from './shared/types.ts'
+import { postReply } from './core/reply.ts'
+import type { ReplyToken } from './core/reply.ts'
 
 function parsePort(value: string): number {
   const port = /^\d+$/.test(value) ? Number(value) : NaN
@@ -87,6 +89,16 @@ const program = new Command()
       'add a Send button that pipes the comment to this shell command',
     ).env('SKEPSIS_SEND'),
   )
+  .option(
+    '--replies',
+    'let the agent --send delivers to answer comments in the page (each comment says how)',
+  )
+  .option(
+    '--reply <comment-id>',
+    'instead of serving a review, answer a sent comment with the text argument (- reads stdin)',
+  )
+  .option('--server <url>', 'with --reply: the skepsis server, from the comment')
+  .option('--token <token>', 'with --reply: the reply token, from the comment')
   .argument('[files...]', 'Limit diff to these paths (passed through to jj/git)')
   .addHelpText(
     'after',
@@ -104,7 +116,9 @@ const program = new Command()
       'working directory (-C), with the comment as one JSON object on stdin (its `prompt`\n' +
       'field has it all as plain text). Exit 0 means delivered; anything else,\n' +
       'or taking over 10 s, is an error, and stderr is shown.\n' +
-      'See the README for the fields and recipes.',
+      'See the README for the fields and recipes.\n\n' +
+      'With --replies too, each comment ends with a `skepsis --reply` command\n' +
+      'the agent runs to answer it in the page, under the comment.',
   )
   .parse()
 
@@ -140,8 +154,49 @@ const hostname = opts.host
 // off.
 const openCmd = opts.openCmd || null
 const send = opts.send || null
-const cwd = opts.patch === undefined ? resolveCwd(opts.cwd) : process.cwd()
 const files = program.processedArgs[0]
+
+async function reply(id: string): Promise<never> {
+  const conflicting = (
+    [
+      ['revisions', '-r'],
+      ['from', '-f'],
+      ['to', '-t'],
+      ['interdiff', '--interdiff'],
+      ['send', '--send'],
+      ['replies', '--replies'],
+      ['cwd', '-C'],
+      ['patch', '--patch'],
+      ['tui', '--tui'],
+    ] as const
+  ).filter(([key]) => opts[key] !== undefined)
+  if (conflicting.length)
+    fail(`--reply can't be used with ${conflicting.map(([, flag]) => flag).join(', ')}`)
+  if (opts.server === undefined || opts.token === undefined)
+    fail('--reply needs --server and --token, from the comment')
+  if (files.length !== 1)
+    fail('--reply takes the reply text as one argument, or - to read it from stdin')
+  let text = files[0]!
+  if (text === '-') {
+    const chunks: Buffer[] = []
+    for await (const chunk of process.stdin) chunks.push(chunk as Buffer)
+    text = Buffer.concat(chunks).toString('utf8').trimEnd()
+  }
+  if (!text.trim()) fail('The reply is empty')
+  const r = await postReply(
+    { server: opts.server, token: opts.token as ReplyToken },
+    id,
+    text,
+  )
+  if ('kind' in r) fail(r.message)
+  process.exit(0)
+}
+
+if (opts.reply !== undefined) await reply(opts.reply)
+if (opts.server !== undefined || opts.token !== undefined)
+  fail('--server and --token only go with --reply')
+
+const cwd = opts.patch === undefined ? resolveCwd(opts.cwd) : process.cwd()
 
 function resolveDiffSource(): DiffSource {
   if (opts.patch !== undefined) {
@@ -200,6 +255,7 @@ async function startTui() {
     port: '--port',
     open: '--no-open',
     openCmd: '--open-cmd',
+    replies: '--replies',
   }
   const given = Object.entries(browserFlags).filter(
     ([key]) => program.getOptionValueSource(key as keyof typeof opts) === 'cli',
@@ -264,6 +320,7 @@ function requireCheckoutRoot(): string {
 }
 
 async function startBrowser() {
+  if (opts.replies && !send) fail('--replies needs --send (or SKEPSIS_SEND)')
   if (send && !LOOPBACK.has(hostname === '::1' ? '[::1]' : hostname)) {
     fail(
       `--send runs a command on request from the page, so it needs a loopback\n` +
@@ -288,7 +345,12 @@ async function startBrowser() {
     hostname,
     port: opts.dev ? undefined : opts.port,
     poll: opts.poll,
-    send,
+    send: send
+      ? {
+          command: send,
+          replies: opts.replies ? { skepsis: [process.execPath, process.argv[1]!] } : null,
+        }
+      : null,
     tabSize: opts.tabSize,
   }).catch((err: Error) => {
     console.error(err.message)

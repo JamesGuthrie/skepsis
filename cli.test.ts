@@ -220,4 +220,24 @@ describe('-C / --cwd', () => {
     expect(code).toBe(1)
     expect(stderr).toContain("--patch can't be combined with -C")
   })
+
+  it("can't be used with --reply", async () => {
+    const r = await exec(
+      process.execPath,
+      [
+        CLI,
+        '--reply',
+        'c1',
+        '--server',
+        'http://localhost:1',
+        '--token',
+        't',
+        '-C',
+        repo,
+        'hi',
+      ],
+      { cwd: tmp },
+    ).catch((e: { code: number; stderr: string }) => e)
+    expect(r).toMatchObject({ code: 1, stderr: "--reply can't be used with -C\n" })
+  })
 })

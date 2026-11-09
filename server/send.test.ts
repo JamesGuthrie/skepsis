@@ -10,8 +10,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SendInput } from '../shared/types.ts'
-import type { DiffArgs, ErrorResponse } from '../shared/types.ts'
+import type { CommentId, DiffArgs, ErrorResponse, SendInput } from '../shared/types.ts'
 import { TOKEN_HEADER } from '../shared/types.ts'
 import { isolateVcsConfig } from '../testUtil.ts'
 import { buildPayload } from '../core/send.ts'
@@ -86,8 +85,8 @@ describe('/api/send', () => {
     expect((await post(url, token, comment)).status).toBe(404)
     const diff = (await (
       await fetch(`${url}/api/diff`, { headers: { [TOKEN_HEADER]: token } })
-    ).json()) as { send: boolean }
-    expect(diff.send).toBe(false)
+    ).json()) as { send: { replies: boolean } | null }
+    expect(diff.send).toBe(null)
     close()
   })
 
@@ -163,5 +162,7 @@ it('/api/send, guard off, calls send for a request the guard would turn away', a
     }),
   )
   expect(res.status).toBe(200)
-  expect(got).toEqual([buildPayload(jj, dir, comment)])
+  expect(got).toEqual([
+    buildPayload(jj, dir, comment, { id: 'c1' as CommentId, followUp: false }),
+  ])
 })

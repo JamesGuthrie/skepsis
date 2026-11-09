@@ -183,8 +183,8 @@ jj and git pager setup.
 `--send <command>` (or `SKEPSIS_SEND` in the environment) adds a **Send** button
 to the comment box, which pipes the comment to a shell command instead
 of writing it into the file. Use it to pass review comments straight to a coding
-agent, a tmux pane, or a log. There is no chat UI in skepsis (yet) so replies
-from the agent will appear in that session, wherever it is. Send works
+agent, a tmux pane, or a log. Replies from the agent appear in that session,
+wherever it is, unless you add `--replies` (see below). Send works
 in some cases that inline comments can't (because there is no file to write): on
 removed lines, and on diffs that don't end at the working copy. The **Comment**
 button continues to write a `<review>` marker in the file as usual. When you
@@ -225,6 +225,8 @@ The JSON sent to stdin looks like this:
 ````json
 {
   "version": 1,
+  "comment_id": "c1",
+  "follow_up": false,
   "root": "/home/me/project",
   "diff": { "command": "jj diff -r @-", "toWorkingCopy": false },
   "file": "src/a.ts",
@@ -241,10 +243,14 @@ The JSON sent to stdin looks like this:
   ],
   "blob": "9daeafb",
   "text": "why two?",
+  "reply": null,
   "prompt": "Review comment on src/a.ts, lines 42–45 (new side of `jj diff -r @-`), in lines 41–46:\n\n```\nconst z = 0\nconst a = 1\n…\n```\n\nOld line 42 became new lines 42–43:\n\n```diff\n-const a = 0\n+const a = 1\n+const b = 2\n```\n\nwhy two?"
 }
 ````
 
+- `comment_id` and `follow_up`: the comment's thread ID, and whether the
+  reviewer is following up on an earlier comment from the page (which keeps its
+  `comment_id` and anchor fields).
 - `side` and `lines`: `additions` or `deletions`, and the 1-based inclusive line
   range in that side's numbering.
 - `columns`: set for text selections (0-based `[start, end)` UTF-16 code units
@@ -259,16 +265,41 @@ The JSON sent to stdin looks like this:
 - `blob`: git object ID of the file version shown when commenting (which may be
   older than disk if the file changed before a refresh), or `null` when there is
   none (e.g. an added file's old side or a pure rename).
+- `reply`: `null` unless `--replies` is set (see below).
 - `prompt`: the full comment formatted as plain text, for consumers that only
   want a message.
 
 Exit 0 means the comment was delivered, and the page keeps the comment in the
-diff, under the line it was on, until you dismiss it or reload. skepsis ignores
-stdout. Any other exit, or running past 10 seconds, is a failure: the page shows
+diff, under the line it was on, until you dismiss it or skepsis exits. skepsis
+ignores stdout. Any other exit, or running past 10 seconds, is a failure: the page shows
 stderr (or the exit status) and keeps the comment in the box. Sends run one at a
 time, in the order they were submitted.
 
 </details>
+
+### Answers in the page
+
+With `--replies` as well as `--send`, the agent can answer each comment in the
+page, under the comment, where you can follow up. Each comment ends with
+instructions and a command for the agent to run:
+
+```sh
+/usr/bin/node /path/to/skepsis/dist/cli.js --reply c1 --server http://localhost:4000 --token <reply token> - <<'EOF'
+<the reply>
+EOF
+```
+
+The text can also go after the command as one argument instead of `-`. The
+command names the same node and skepsis this run uses, so it works when
+skepsis isn't on the agent's `PATH`, as with `npx`. In the JSON, `reply` has
+the parts: `server`, `token` and `command` (without the text).
+
+With Claude Code, ask the session to start skepsis in the background with the
+socket recipe above, so that `CLAUDE_CODE_MESSAGING_SOCKET` is set:
+
+```sh
+npx @oxide/skepsis --replies --send 'jq -c "{type:\"user\",message:{role:\"user\",content:.prompt}}" | nc -U "$CLAUDE_CODE_MESSAGING_SOCKET"'
+```
 
 <details>
 <summary>Notes on security</summary>
@@ -284,6 +315,10 @@ other users on the machine or other processes running as you.
 As a backup, `--send` also requires a loopback `--host`, and `/api/send` rejects
 requests whose `Host` isn't a loopback name or whose `Origin`
 isn't the page's own.
+
+With `--replies`, the agent posts its answers with a second per-run token,
+which reaches it in each comment. That token only lets it add replies, and the
+page's token can't add them. Replies show in the page as plain text.
 
 </details>
 
