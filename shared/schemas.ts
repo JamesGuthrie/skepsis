@@ -10,7 +10,13 @@
 // constant from there doesn't load zod.
 
 import { z } from 'zod'
-import { THEME_MODES, type RevisionId, type SendInput, type Snapshot } from './types.ts'
+import {
+  THEME_MODES,
+  type MessageId,
+  type RevisionId,
+  type SendInput,
+  type Snapshot,
+} from './types.ts'
 
 export const viewedRequestSchema = z.object({
   file: z.string(),
@@ -116,6 +122,16 @@ export const followUpRequestSchema = z.object({ text: z.string().min(1) })
 
 /** The agent's answer on a sent comment's thread, from `skepsis --reply` */
 export const replyRequestSchema = z.object({ text: z.string().min(1) })
+
+/** The reviewer has read a thread up to and including message `through`.
+ *  The page names the message it saw, so a reply that lands meanwhile stays
+ *  unread. */
+export const readRequestSchema = z.object({
+  through: z
+    .number()
+    .int()
+    .transform((n) => n as MessageId),
+})
 
 // --- Request types (inferred from schemas) ---
 
