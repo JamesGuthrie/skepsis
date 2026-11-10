@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parsePatchFiles } from '@pierre/diffs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { DiffArgs } from '../shared/types.ts'
+import type { ResolvedDiff } from './diffSource.ts'
 import {
   diffCommand,
   diffPaths,
@@ -22,7 +22,7 @@ import {
 } from './diff.ts'
 import { isolateVcsConfig, requireJj, run } from '../testUtil.ts'
 
-const base = { toWorkingCopy: true, files: [], endpoints: null }
+const base = { interdiff: false, files: [] as string[], snapshot: null }
 
 const home = await isolateVcsConfig()
 afterAll(async () => {
@@ -165,7 +165,7 @@ describe('jj show-path-prefix override (integration)', () => {
   })
 
   it('limits the diff to files passed after --', async () => {
-    const src: DiffArgs = { vcs: 'jj', args: ['-r', '@'], ...base, files: ['f.txt'] }
+    const src: ResolvedDiff = { vcs: 'jj', args: ['-r', '@'], ...base, files: ['f.txt'] }
     const { cmd, args } = diffCommand(src)
     const { stdout } = await run(cmd, args, repo)
     expect(stdout).toContain('diff --git a/f.txt b/f.txt')
@@ -542,6 +542,6 @@ describe('getDiff with a patch', () => {
     const src = { vcs: null, label: 'p', read: async () => text }
     expect((await getDiff(src, '/')).patch).toBe(INTERDIFF)
     text = ''
-    expect(await getDiff(src, '/')).toEqual({ patch: '', fileHashes: {} })
+    expect(await getDiff(src, '/')).toEqual({ patch: '', fileHashes: {}, snapshot: null })
   })
 })

@@ -8,10 +8,11 @@
 
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import type { DiffArgs, DiffSource, FileHashes } from '../shared/types.ts'
+import type { DiffSource, FileHashes, Snapshot } from '../shared/types.ts'
+import { resolveDiff, type ResolvedDiff } from './diffSource.ts'
 import { diffGitPaths, unquote } from './gitPaths.ts'
 
-function run(
+export function run(
   cmd: string,
   args: string[],
   cwd: string,
@@ -65,12 +66,12 @@ const JJ_PREFIX_OVERRIDE = ['--config', 'diff.git.show-path-prefix=true']
 /* jj's --git already bypasses diff tools, but ui.color=always colors piped output. */
 const JJ_NO_COLOR = ['--color=never']
 
-/** `interdiff` or `diff`, the subcommand that produces the patch */
-export function subcommand(src: DiffArgs): string {
-  return src.interdiff ? 'interdiff' : 'diff'
+/** `interdiff` or `diff`, the jj subcommand that produces the patch */
+export function subcommand(interdiff: boolean): 'diff' | 'interdiff' {
+  return interdiff ? 'interdiff' : 'diff'
 }
 
-export function diffCommand(src: DiffArgs): { cmd: string; args: string[] } {
+export function diffCommand(src: ResolvedDiff): { cmd: string; args: string[] } {
   const fileArgs = src.files.length > 0 ? ['--', ...src.files] : []
   if (src.vcs === 'jj') {
     return {
@@ -78,7 +79,7 @@ export function diffCommand(src: DiffArgs): { cmd: string; args: string[] } {
       args: [
         ...JJ_PREFIX_OVERRIDE,
         ...JJ_NO_COLOR,
-        subcommand(src),
+        subcommand(src.interdiff),
         ...src.args,
         '--git',
         ...fileArgs,
@@ -240,18 +241,25 @@ function gitHeaderPrefix(
 export async function getDiff(
   src: DiffSource,
   cwd: string,
-): Promise<{ patch: string; fileHashes: FileHashes }> {
+): Promise<{ patch: string; fileHashes: FileHashes; snapshot: Snapshot | null }> {
   if (src.vcs === null) {
     const patch = normalizePatch(await src.read())
-    return { patch, fileHashes: extractFileHashes(patch) }
+    return { patch, fileHashes: extractFileHashes(patch), snapshot: null }
   }
-  const { cmd, args } = diffCommand(src)
+  const resolved = await resolveDiff(src, cwd)
+  const { cmd, args } = diffCommand(resolved)
   const { stdout, stderr, code } = await run(cmd, args, cwd)
   if (code !== 0) {
-    throw new Error(`${cmd} ${subcommand(src)} failed (exit ${code}): ${stderr}`)
+    throw new Error(
+      `${cmd} ${subcommand(resolved.interdiff)} failed (exit ${code}): ${stderr}`,
+    )
   }
-  const patch = src.vcs === 'jj' ? normalizeJjRenames(stdout) : stdout
-  return { patch, fileHashes: extractFileHashes(patch, src.interdiff) }
+  const patch = resolved.vcs === 'jj' ? normalizeJjRenames(stdout) : stdout
+  return {
+    patch,
+    fileHashes: extractFileHashes(patch, resolved.interdiff),
+    snapshot: resolved.snapshot,
+  }
 }
 
 /** The paths in a diff, including the old names of renames */

@@ -8,6 +8,7 @@
 
 import type { DiffSource } from '../shared/types.ts'
 import { subcommand } from './diff.ts'
+import { isInterdiff } from './diffSource.ts'
 
 /** Quote an arg so the displayed command is copy-paste runnable in a shell
  *  (revsets like `fork_point(trunk() | @)` contain metacharacters). */
@@ -20,8 +21,8 @@ function shellQuote(arg: string): string {
  *  patch, its label. */
 export function displayCommand(diffSource: DiffSource): string {
   if (diffSource.vcs === null) return diffSource.label
-  const args = (diffSource.displayArgs ?? diffSource.args).map(shellQuote)
+  const args = diffSource.displayArgs.map(shellQuote)
   const files = diffSource.files.map(shellQuote)
   const fileSuffix = files.length > 0 ? ` -- ${files.join(' ')}` : ''
-  return `${diffSource.vcs} ${subcommand(diffSource)} ${args.join(' ')}${fileSuffix}`
+  return `${diffSource.vcs} ${subcommand(isInterdiff(diffSource))} ${args.join(' ')}${fileSuffix}`
 }

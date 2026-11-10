@@ -7,19 +7,24 @@
  */
 
 import { expect, it } from 'vitest'
-import { buildDiffSource } from '../core/diffSource.ts'
+import { buildDiffSource, isInterdiff } from '../core/diffSource.ts'
 import { commandLine, jjFlags } from './source.ts'
 
 const diffOf = (argv: string[]) => {
   const flags = jjFlags(argv)
   if (!flags) return undefined
   try {
-    const { args, toWorkingCopy, interdiff, files } = buildDiffSource({
+    const spec = buildDiffSource({
       cwd: '.',
       vcs: 'jj',
       ...flags,
     })
-    return { args: args.join(' '), toWorkingCopy, interdiff: !!interdiff, files }
+    return {
+      args: spec.displayArgs.join(' '),
+      toWorkingCopy: spec.toWorkingCopy,
+      interdiff: isInterdiff(spec),
+      files: spec.files,
+    }
   } catch {
     return undefined
   }

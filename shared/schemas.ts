@@ -10,7 +10,7 @@
 // constant from there doesn't load zod.
 
 import { z } from 'zod'
-import { THEME_MODES, type SendInput } from './types.ts'
+import { THEME_MODES, type RevisionId, type SendInput, type Snapshot } from './types.ts'
 
 export const viewedRequestSchema = z.object({
   file: z.string(),
@@ -88,11 +88,26 @@ export const commentDeleteSchema = z.object({
   line: z.number(),
 })
 
-export const fileContentsQuerySchema = z.object({
-  path: z.string(),
-  // Present for renamed files: the path to fetch the old-side content from.
-  oldPath: z.string().optional(),
-})
+/** A full hex object id, so it can't pass for an option or a revset. */
+const revisionIdSchema = z
+  .string()
+  .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+  .transform((id) => id as RevisionId)
+
+export const fileContentsQuerySchema = z
+  .object({
+    path: z.string(),
+    // Present for renamed files: the path to fetch the old-side content from.
+    oldPath: z.string().optional(),
+    // The snapshot of the diff the page shows, so expansion reads the same
+    // revisions as its patch. No `right` means the working copy.
+    left: revisionIdSchema,
+    right: revisionIdSchema.optional(),
+  })
+  .transform(({ left, right, ...rest }) => ({
+    ...rest,
+    snapshot: { left, right: right ?? 'workingCopy' } satisfies Snapshot,
+  }))
 
 export const themeRequestSchema = z.object({ theme: z.enum(THEME_MODES) })
 

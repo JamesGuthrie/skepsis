@@ -9,7 +9,7 @@
 import { spawn } from 'node:child_process'
 import { lstat, readFile, readlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { DiffArgs, FileContentsResponse } from '../shared/types.ts'
+import type { FileContentsResponse, RevisionId, Snapshot } from '../shared/types.ts'
 
 /**
  * Run a command and return stdout, or null if it exits nonzero. A nonzero exit
@@ -29,19 +29,26 @@ function tryRun(cmd: string, args: string[], cwd: string): Promise<string | null
   })
 }
 
-/** Fetch a file's contents at the diff's left revision. */
-function fetchOld(src: DiffArgs, oldPath: string, cwd: string): Promise<string | null> {
-  if (!src.endpoints) return Promise.resolve(null)
-  const { left } = src.endpoints
-  return src.vcs === 'jj'
-    ? tryRun('jj', ['file', 'show', '-r', left, '--', oldPath], cwd)
-    : tryRun('git', ['show', `${left}:${oldPath}`], cwd)
+/** Fetch a file's contents at a pinned revision. */
+function fetchRev(
+  vcs: 'jj' | 'git',
+  rev: RevisionId,
+  path: string,
+  cwd: string,
+): Promise<string | null> {
+  // The revision is a fixed commit id, so jj doesn't need to snapshot @.
+  return vcs === 'jj'
+    ? tryRun('jj', ['--ignore-working-copy', 'file', 'show', '-r', rev, '--', path], cwd)
+    : tryRun('git', ['show', `${rev}:${path}`], cwd)
 }
 
 /** Fetch a file's contents at the diff's right (new) endpoint. */
-async function fetchNew(src: DiffArgs, path: string, cwd: string): Promise<string | null> {
-  if (!src.endpoints) return null
-  const { right } = src.endpoints
+async function fetchNew(
+  vcs: 'jj' | 'git',
+  right: Snapshot['right'],
+  path: string,
+  cwd: string,
+): Promise<string | null> {
   if (right === 'workingCopy') {
     const abs = join(cwd, path)
     const stat = await lstat(abs).catch(() => null)
@@ -50,9 +57,7 @@ async function fetchNew(src: DiffArgs, path: string, cwd: string): Promise<strin
     }
     return readFile(abs, 'utf-8').catch(() => null)
   }
-  return src.vcs === 'jj'
-    ? tryRun('jj', ['file', 'show', '-r', right.rev, '--', path], cwd)
-    : tryRun('git', ['show', `${right.rev}:${path}`], cwd)
+  return fetchRev(vcs, right, path, cwd)
 }
 
 /**
@@ -61,14 +66,15 @@ async function fetchNew(src: DiffArgs, path: string, cwd: string): Promise<strin
  * for renamed files (the old-side path).
  */
 export async function getFileContents(
-  src: DiffArgs,
+  vcs: 'jj' | 'git',
   cwd: string,
+  snapshot: Snapshot,
   path: string,
   oldPath?: string,
 ): Promise<FileContentsResponse> {
   const [oldContents, newContents] = await Promise.all([
-    fetchOld(src, oldPath ?? path, cwd),
-    fetchNew(src, path, cwd),
+    fetchRev(vcs, snapshot.left, oldPath ?? path, cwd),
+    fetchNew(vcs, snapshot.right, path, cwd),
   ])
   return { oldContents, newContents }
 }

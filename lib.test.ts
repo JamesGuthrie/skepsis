@@ -51,8 +51,12 @@ it('serves the diff the revision options select, behind the token', async () => 
   expect(diff.source).toBe('git')
   expect(diff.revset).toBe('git diff HEAD')
   expect(diff.patch).toContain('-before\n+after')
-  expect(diff.send).toBe(false)
-  const contents = await get(app, '/api/file-contents?path=sub/f.txt', headers)
+  expect(diff.send).toBe(null)
+  const contents = await get(
+    app,
+    `/api/file-contents?path=sub/f.txt&left=${diff.snapshot!.left}`,
+    headers,
+  )
   expect((await contents.json()) as FileContentsResponse).toEqual({
     oldContents: 'before\n',
     newContents: 'after\n',

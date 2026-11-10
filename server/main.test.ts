@@ -11,11 +11,12 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type {
-  DiffArgs,
   DiffHashResponse,
   DiffResponse,
+  DiffSpec,
   ErrorResponse,
   FileContentsResponse,
+  Snapshot,
 } from '../shared/types.ts'
 import { TOKEN_HEADER } from '../shared/types.ts'
 import { exec, isolateVcsConfig, requireJj } from '../testUtil.ts'
@@ -76,19 +77,19 @@ describe.each(['git', 'jj'] as const)('startServer (%s integration)', (vcs) => {
     if (vcs === 'git') await run('git', ['add', '--intent-to-add', '.'])
 
     const base = { toWorkingCopy: true, files: [] }
-    const diffSource: DiffArgs =
+    const diffSource: DiffSpec =
       vcs === 'git'
         ? {
             vcs,
-            args: ['HEAD'],
+            range: { kind: 'fromTo', from: 'HEAD', to: 'workingCopy' },
+            displayArgs: ['HEAD'],
             ...base,
-            endpoints: { left: 'HEAD', right: 'workingCopy' },
           }
         : {
             vcs,
-            args: ['-r', '@'],
+            range: { kind: 'single', rev: '@' },
+            displayArgs: ['-r', '@'],
             ...base,
-            endpoints: { left: '@-', right: { rev: '@' } },
           }
     const started = await startServer({ diffSource, cwd: dir })
     close = started.close
@@ -115,15 +116,26 @@ describe.each(['git', 'jj'] as const)('startServer (%s integration)', (vcs) => {
     })
   }
 
+  async function fileContents(
+    path: string,
+    snapshot: Snapshot,
+    oldPath?: string,
+  ): Promise<Response> {
+    const query = new URLSearchParams({ path, left: snapshot.left })
+    if (snapshot.right !== 'workingCopy') query.set('right', snapshot.right)
+    if (oldPath) query.set('oldPath', oldPath)
+    return authed(`${url}/api/file-contents?${query}`)
+  }
+
   it("refuses a path the diff doesn't list", async () => {
+    const { snapshot } = await getDiffResponse()
     const outside = `${dir}-outside.txt`
     await writeFile(outside, 'secret\n')
     const escape = `../${basename(outside)}`
     // Outside the repo, and in it but unchanged
     const refused = await Promise.all(
       [escape, 'same.txt'].map(async (path) => {
-        const query = new URLSearchParams({ path })
-        const res = await authed(`${url}/api/file-contents?${query}`)
+        const res = await fileContents(path, snapshot!)
         return { status: res.status, body: (await res.json()) as ErrorResponse }
       }),
     )
@@ -154,7 +166,7 @@ describe.each(['git', 'jj'] as const)('startServer (%s integration)', (vcs) => {
     const diff = await getDiffResponse()
     expect(diff.source).toBe(vcs)
     expect(diff.commentsEnabled).toBe(true)
-    expect(diff.expandable).toBe(true)
+    expect(diff.snapshot).not.toBeNull()
     expect(diff.patch).toContain('diff --git a/f.txt b/f.txt')
     expect(diff.patch).toContain('+world')
     // The per-file hash is the (abbreviated) git blob ID of the new contents —
@@ -279,7 +291,8 @@ describe.each(['git', 'jj'] as const)('startServer (%s integration)', (vcs) => {
   })
 
   it('serves full file contents at both diff endpoints', async () => {
-    const res = await authed(`${url}/api/file-contents?path=f.txt`)
+    const { snapshot } = await getDiffResponse()
+    const res = await fileContents('f.txt', snapshot!)
     expect(res.status).toBe(200)
     const contents: FileContentsResponse = await res.json()
     expect(contents.oldContents).toBe('hello\n')
@@ -287,12 +300,13 @@ describe.each(['git', 'jj'] as const)('startServer (%s integration)', (vcs) => {
   })
 
   it('returns null for the missing side of added and deleted files', async () => {
-    let res = await authed(`${url}/api/file-contents?path=added.txt`)
+    const { snapshot } = await getDiffResponse()
+    let res = await fileContents('added.txt', snapshot!)
     expect((await res.json()) as FileContentsResponse).toEqual({
       oldContents: null,
       newContents: 'new\n',
     })
-    res = await authed(`${url}/api/file-contents?path=del.txt`)
+    res = await fileContents('del.txt', snapshot!)
     expect((await res.json()) as FileContentsResponse).toEqual({
       oldContents: 'bye\n',
       newContents: null,
@@ -300,7 +314,8 @@ describe.each(['git', 'jj'] as const)('startServer (%s integration)', (vcs) => {
   })
 
   it('serves old contents via oldPath for renamed files', async () => {
-    const res = await authed(`${url}/api/file-contents?path=r2.txt&oldPath=r.txt`)
+    const { snapshot } = await getDiffResponse()
+    const res = await fileContents('r2.txt', snapshot!, 'r.txt')
     expect(res.status).toBe(200)
     expect((await res.json()) as FileContentsResponse).toEqual({
       oldContents: 'rename me\n',
@@ -309,7 +324,8 @@ describe.each(['git', 'jj'] as const)('startServer (%s integration)', (vcs) => {
   })
 
   it('serves contents of a file whose name starts with a dash', async () => {
-    const res = await authed(`${url}/api/file-contents?path=-dash.txt`)
+    const { snapshot } = await getDiffResponse()
+    const res = await fileContents('-dash.txt', snapshot!)
     expect((await res.json()) as FileContentsResponse).toEqual({
       oldContents: 'old\n',
       newContents: 'new\n',
@@ -359,15 +375,21 @@ describe.each(['git', 'jj'] as const)('startServer (%s integration)', (vcs) => {
 
   // Bad diff args should fail startServer itself, before the first /api/diff.
   it('startServer rejects when the diff command fails', async () => {
-    const badSource: DiffArgs =
+    const badSource: DiffSpec =
       vcs === 'git'
-        ? { vcs, args: ['not-a-ref'], toWorkingCopy: true, files: [], endpoints: null }
-        : {
+        ? {
             vcs,
-            args: ['-r', 'no_such_rev'],
+            range: { kind: 'opaque', args: ['not-a-ref'] },
             toWorkingCopy: true,
             files: [],
-            endpoints: null,
+            displayArgs: ['not-a-ref'],
+          }
+        : {
+            vcs,
+            range: { kind: 'opaque', args: ['-r', 'no_such_rev'] },
+            toWorkingCopy: true,
+            files: [],
+            displayArgs: ['-r', 'no_such_rev'],
           }
     await expect(startServer({ diffSource: badSource, cwd: dir })).rejects.toThrow(
       /diff failed/,

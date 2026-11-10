@@ -10,7 +10,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import type { DiffArgs, DiffResponse, FileContentsResponse } from '../shared/types.ts'
+import type { DiffResponse, DiffSpec, FileContentsResponse } from '../shared/types.ts'
 import type { App } from './app.ts'
 import { isolateVcsConfig, run } from '../testUtil.ts'
 
@@ -40,12 +40,12 @@ async function repo(name: string, before: string, after: string): Promise<string
   return dir
 }
 
-const diffSource: DiffArgs = {
+const diffSource: DiffSpec = {
   vcs: 'git',
-  args: ['HEAD'],
+  range: { kind: 'fromTo', from: 'HEAD', to: 'workingCopy' },
   toWorkingCopy: true,
   files: [],
-  endpoints: { left: 'HEAD', right: 'workingCopy' },
+  displayArgs: ['HEAD'],
 }
 
 /** A request as a host passes it on, with no token and its prefix removed */
@@ -66,7 +66,10 @@ it('serves several diffs in one process, each from its own directory, guard off'
   expect(diffs[0]!.patch).toContain('-a1\n+a2')
   expect(diffs[1]!.patch).toContain('-b1\n+b2')
   const contents = (await Promise.all(
-    apps.map((app) => json(app, '/api/file-contents?path=f.txt')),
+    apps.map((app, i) => {
+      const left = diffs[i]!.snapshot!.left
+      return json(app, `/api/file-contents?path=f.txt&left=${left}`)
+    }),
   )) as FileContentsResponse[]
   expect(contents).toEqual([
     { oldContents: 'a1\n', newContents: 'a2\n' },
@@ -78,12 +81,12 @@ it('rejects comment mutations when the diff does not end at the working copy', a
   const dir = await repo('ro', 'r1\n', 'r2\n')
   await run('git', ['add', '.'], dir)
   await run('git', ['commit', '-qm', 'second'], dir)
-  const readOnly: DiffArgs = {
+  const readOnly: DiffSpec = {
     vcs: 'git',
-    args: ['HEAD~1', 'HEAD'],
+    range: { kind: 'fromTo', from: 'HEAD~1', to: { rev: 'HEAD' } },
     toWorkingCopy: false,
     files: [],
-    endpoints: { left: 'HEAD~1', right: { rev: 'HEAD' } },
+    displayArgs: ['HEAD~1', 'HEAD'],
   }
   const app = await buildApp({ cwd: dir, diffSource: readOnly, guard: false })
   const post = await app.fetch(
@@ -113,7 +116,7 @@ it('serves a patch with comments and expansion off, and refuses one that is not 
     revset: 'change.diff',
     source: 'patch',
     commentsEnabled: false,
-    expandable: false,
+    snapshot: null,
   })
   const contents = await app.fetch(
     new Request('https://example.ts.net/api/file-contents?path=f.txt'),

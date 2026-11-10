@@ -68,33 +68,49 @@ export const DEFAULT_TAB_SIZE = 2
 
 // --- VCS types ---
 
-/**
- * Concrete revisions at the two ends of the diff, used to fetch full file
- * contents for hunk expansion. `null` when the diff args can't be resolved to
- * concrete endpoints (exotic revsets) — expansion is disabled in that case.
- * The right side is `'workingCopy'` when the diff ends at the working tree
- * (git only; in jj the working copy is the real revision `@`).
- */
-export type DiffEndpoints = {
-  left: string
-  right: { rev: string } | 'workingCopy'
-} | null
+/** The full object id of a fixed revision: a commit, or in git a tree, since
+ *  a git diff can start from a bare tree such as the empty tree. */
+export type RevisionId = string & { readonly __brand: 'RevisionId' }
 
-export type DiffArgs = ({ vcs: 'jj'; args: string[] } | { vcs: 'git'; args: string[] }) & {
-  /** Run `jj interdiff` rather than `jj diff` (the CLI only allows it with jj) */
-  interdiff?: boolean
+/**
+ * The revisions at the two ends of one diff response. The page sends it back
+ * to /api/file-contents, so hunk expansion reads the revisions its patch came
+ * from even if a branch has moved since. The right side is `'workingCopy'`
+ * when the diff ends at the working tree (git only; in jj the working copy is
+ * the real commit `@`).
+ */
+export type Snapshot = { left: RevisionId; right: RevisionId | 'workingCopy' }
+
+/** The jj diff ranges skepsis understands. Anything else is `opaque`: run as
+ *  given, with no snapshot and so no hunk expansion. */
+export type JjRange =
+  | { kind: 'fromTo'; from: string; to: string }
+  /** `jj interdiff`: how the change in `to` differs from the change in `from` */
+  | { kind: 'interdiff'; from: string; to: string }
+  | { kind: 'range'; left: string; right: string }
+  /** `jj diff -r R`, R's own change: R-..R */
+  | { kind: 'single'; rev: string }
+  | { kind: 'opaque'; args: string[] }
+
+export type GitRange =
+  /** The working tree against the merge base of `with` and HEAD */
+  | { kind: 'mergeBase'; with: string }
+  | { kind: 'fromTo'; from: string; to: { rev: string } | 'workingCopy' }
+  | { kind: 'opaque'; args: string[] }
+
+/** What the CLI flags asked for. Revs stay symbolic and are resolved again
+ *  on every request (see core/diffSource.ts), so a moved branch or a rebase
+ *  shows up without restarting. */
+export type DiffSpec = ({ vcs: 'jj'; range: JjRange } | { vcs: 'git'; range: GitRange }) & {
+  files: string[]
   /** Whether the diff ends at the working copy, which review comments need */
   toWorkingCopy: boolean
-  files: string[]
-  endpoints: DiffEndpoints
-  /** Args to show in the UI/log command string in place of `args`, for when
-   *  the executed args (e.g., a resolved sha) are less readable than the
-   *  user-facing form. */
-  displayArgs?: string[]
+  /** The user-facing args, for the command shown in the UI and log */
+  displayArgs: string[]
 }
 
 /** A patch the caller supplies, shown in place of running jj or git. `vcs`
- *  is null to tell it apart from DiffArgs. */
+ *  is null to tell it apart from DiffSpec. */
 export interface PatchSource {
   vcs: null
   /** The patch as it is now. Called for each run of the diff, so polling
@@ -108,7 +124,7 @@ export interface PatchSource {
 }
 
 /** What the page or the TUI shows: a jj or git diff, or a patch */
-export type DiffSource = DiffArgs | PatchSource
+export type DiffSource = DiffSpec | PatchSource
 
 // --- Comments for --send ---
 
@@ -174,9 +190,10 @@ export interface DiffResponse {
    *  expansion */
   source: 'jj' | 'git' | 'interdiff' | 'patch'
   commentsEnabled: boolean
-  /** Whether diff endpoints resolved, so /api/file-contents can serve full
-   *  file contents for hunk expansion. */
-  expandable: boolean
+  /** The revisions this patch was diffed between, for /api/file-contents to
+   *  serve full file contents for hunk expansion. Null when the range has no
+   *  single pair of endpoints, which disables expansion. */
+  snapshot: Snapshot | null
   fileHashes: FileHashes
   /** Hash of `patch`, compared against /api/diff-hash to notice changes. */
   patchHash: string

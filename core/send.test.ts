@@ -10,8 +10,7 @@ import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import type { SendInput } from '../shared/types.ts'
-import type { DiffArgs } from '../shared/types.ts'
+import type { DiffSpec, SendInput } from '../shared/types.ts'
 import { buildPayload, callSend, oneAtATime, renderPrompt, runSend } from './send.ts'
 import type { SendPayload, SendResult } from './send.ts'
 
@@ -21,12 +20,12 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const jj: DiffArgs = {
+const jj: DiffSpec = {
   vcs: 'jj',
-  args: ['-r', '@-'],
+  range: { kind: 'single', rev: '@-' },
   toWorkingCopy: false,
   files: [],
-  endpoints: null,
+  displayArgs: ['-r', '@-'],
 }
 
 const comment: SendInput = {

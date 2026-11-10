@@ -9,7 +9,7 @@
 // TUI pager lifecycle: enters raw mode, loads the patch (from stdin or VCS), then runs the
 // full-screen interactive loop until `q` or `Q`.
 import type * as CommentLib from '../core/comment.ts'
-import { commentsAllowed } from '../core/diffSource.ts'
+import { commentsAllowed, isInterdiff } from '../core/diffSource.ts'
 import { isLockfile } from '../core/generated.ts'
 import { buildPayload, oneAtATime, runSend } from '../core/send.ts'
 import { loadTheme, saveTheme } from '../core/settings.ts'
@@ -204,7 +204,7 @@ export async function run(opts: TuiOptions, mark: (name: string) => void) {
     ).catch(() => [])
     try {
       view.showMarks(
-        await PatchMarks.load(patch, cwd, source.vcs !== null && source.interdiff),
+        await PatchMarks.load(patch, cwd, source.vcs !== null && isInterdiff(source)),
       )
     } catch (err) {
       view.message = `The viewed marks couldn't be read: ${(err as Error).message}`

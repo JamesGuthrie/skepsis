@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SendRequest } from '../shared/schemas.ts'
-import type { DiffArgs, ThreadsResponse } from '../shared/types.ts'
+import type { DiffSpec, ThreadsResponse } from '../shared/types.ts'
 import { TOKEN_HEADER } from '../shared/types.ts'
 import { isolateVcsConfig } from '../testUtil.ts'
 import { postReply } from '../core/reply.ts'
@@ -38,12 +38,12 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const jj: DiffArgs = {
+const jj: DiffSpec = {
   vcs: 'jj',
-  args: ['-r', '@-'],
+  range: { kind: 'single', rev: '@-' },
   toWorkingCopy: false,
   files: [],
-  endpoints: null,
+  displayArgs: ['-r', '@-'],
 }
 
 const comment: SendRequest = {

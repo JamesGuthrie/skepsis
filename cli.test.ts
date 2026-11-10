@@ -122,7 +122,7 @@ describe('--interdiff', () => {
     expect(data.patch).toContain('+d')
     expect(data.patch).not.toContain('up.txt')
     expect(data.source).toBe('interdiff')
-    expect(data.expandable).toBe(false)
+    expect(data.snapshot).toBeNull()
   })
 
   // -t defaults to @, which is newCommit: the diff ends at the working copy,
@@ -147,7 +147,7 @@ describe('--patch', () => {
       source: 'patch',
       poll: false,
       commentsEnabled: false,
-      expandable: false,
+      snapshot: null,
     })
     expect(Object.keys(data.fileHashes)).toEqual(['f.txt'])
   })

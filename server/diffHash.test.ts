@@ -10,7 +10,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DiffArgs, DiffHashResponse, ErrorResponse } from '../shared/types.ts'
+import type { DiffHashResponse, DiffSpec, ErrorResponse } from '../shared/types.ts'
 import { TOKEN_HEADER } from '../shared/types.ts'
 import { isolateVcsConfig } from '../testUtil.ts'
 import type * as DiffModule from '../core/diff.ts'
@@ -31,16 +31,20 @@ afterAll(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-const diffSource: DiffArgs = {
+const diffSource: DiffSpec = {
   vcs: 'git',
-  args: ['HEAD'],
+  range: { kind: 'fromTo', from: 'HEAD', to: 'workingCopy' },
   toWorkingCopy: true,
   files: [],
-  endpoints: null,
+  displayArgs: ['HEAD'],
 }
 
 // a.ts is the file the comment test writes to, which has to be in the diff
-const result = (patch: string) => ({ patch, fileHashes: { 'a.ts': 'abc123' } })
+const result = (patch: string) => ({
+  patch,
+  fileHashes: { 'a.ts': 'abc123' },
+  snapshot: null,
+})
 
 async function serve(poll: boolean, cwd = process.cwd()) {
   getDiff.mockResolvedValueOnce(result('startup'))

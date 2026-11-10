@@ -10,6 +10,7 @@
 // the diff ends at the working copy or is a patch file (matching the web UI). A refresh replaces the patch in place and reloads marks; a poll only
 // displays a change notice until the user presses `r`.
 import { getDiff, normalizeJjRenames, patchHash } from '../core/diff.ts'
+import { isInterdiff } from '../core/diffSource.ts'
 import { getGeneratedFiles } from '../core/generated.ts'
 import type { DiffSource } from '../shared/types.ts'
 import { type App, changedFiles } from './app.ts'
@@ -77,7 +78,7 @@ export class Follow {
       PatchMarks.load(
         patch,
         this.#cwd,
-        this.#source.vcs !== null && this.#source.interdiff,
+        this.#source.vcs !== null && isInterdiff(this.#source),
       ).catch(() => undefined),
       getGeneratedFiles(
         this.#cwd,

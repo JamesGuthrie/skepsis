@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { extractFileHashes } from '../core/diff.ts'
-import type { DiffArgs, DiffResponse } from '../shared/types.ts'
+import type { DiffResponse, DiffSpec } from '../shared/types.ts'
 import { isolateVcsConfig, run } from '../testUtil.ts'
 import { hunkKey, parsePatch } from './patch.ts'
 
@@ -228,12 +228,12 @@ it('share file marks with the page', async () => {
   await run('git', ['commit', '-qm', 'init'], cwd)
   await writeFile(join(cwd, 'f.txt'), 'f2\n')
   await writeFile(join(cwd, 'g.txt'), 'g2\n')
-  const diffSource: DiffArgs = {
+  const diffSource: DiffSpec = {
     vcs: 'git',
-    args: ['HEAD'],
+    range: { kind: 'fromTo', from: 'HEAD', to: 'workingCopy' },
     toWorkingCopy: true,
     files: [],
-    endpoints: { left: 'HEAD', right: 'workingCopy' },
+    displayArgs: ['HEAD'],
   }
   const app = await buildApp({ cwd, diffSource, guard: false })
   const api = async (method: string, path: string, body?: object) =>

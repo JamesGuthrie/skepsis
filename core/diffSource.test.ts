@@ -10,7 +10,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { buildDiffSource, commentsAllowed, detectVcs } from './diffSource.ts'
+import { buildDiffSource, commentsAllowed, detectVcs, resolveDiff } from './diffSource.ts'
 import { isolateVcsConfig, requireJj, run } from '../testUtil.ts'
 
 const home = await isolateVcsConfig()
@@ -47,8 +47,8 @@ describe('--interdiff checks', () => {
 
   it('has no endpoints', () => {
     expect(buildDiffSource({ cwd, vcs: 'jj', interdiff: true, from: 'a' })).toMatchObject({
-      args: ['--from', 'a'],
-      endpoints: null,
+      range: { kind: 'interdiff', from: 'a', to: '@' },
+      displayArgs: ['--from', 'a'],
       toWorkingCopy: true,
     })
   })
@@ -78,13 +78,37 @@ describe('in a repo other than the process cwd', () => {
     await writeFile(join(repo, 'f.txt'), 'b\n')
     await run('git', ['commit', '-qam', 'feature'], repo)
 
-    expect(buildDiffSource({ cwd: repo, vcs: 'git' })).toEqual({
+    const spec = buildDiffSource({ cwd: repo, vcs: 'git' })
+    expect(spec).toEqual({
       vcs: 'git',
-      args: [base],
+      range: { kind: 'mergeBase', with: 'main' },
       displayArgs: ['--merge-base', 'main'],
       toWorkingCopy: true,
       files: [],
-      endpoints: { left: base, right: 'workingCopy' },
+    })
+    expect(await resolveDiff(spec, repo)).toEqual({
+      vcs: 'git',
+      interdiff: false,
+      files: [],
+      args: [base],
+      snapshot: { left: base, right: 'workingCopy' },
+    })
+
+    // Advance main and rebase feature onto it: a second resolveDiff picks up the new base.
+    await run('git', ['checkout', '-q', 'main'], repo)
+    await writeFile(join(repo, 'up.txt'), 'upstream\n')
+    await run('git', ['add', '.'], repo)
+    await run('git', ['commit', '-qm', 'upstream'], repo)
+    const newBase = (await run('git', ['rev-parse', 'HEAD'], repo)).stdout.trim()
+    await run('git', ['checkout', '-q', 'feature'], repo)
+    await run('git', ['rebase', '-q', 'main'], repo)
+
+    expect(await resolveDiff(spec, repo)).toEqual({
+      vcs: 'git',
+      interdiff: false,
+      files: [],
+      args: [newBase],
+      snapshot: { left: newBase, right: 'workingCopy' },
     })
   })
 
@@ -94,9 +118,20 @@ describe('in a repo other than the process cwd', () => {
 })
 
 it('allows comments only in a diff, not an interdiff or a patch, that ends at the working copy', () => {
-  const src = { vcs: 'jj' as const, args: [], files: [], endpoints: null }
+  const src = {
+    vcs: 'jj' as const,
+    range: { kind: 'single' as const, rev: '@' },
+    files: [],
+    displayArgs: ['-r', '@'],
+  }
   expect(commentsAllowed({ ...src, toWorkingCopy: true })).toBe(true)
   expect(commentsAllowed({ ...src, toWorkingCopy: false })).toBe(false)
-  expect(commentsAllowed({ ...src, toWorkingCopy: true, interdiff: true })).toBe(false)
+  expect(
+    commentsAllowed({
+      ...src,
+      range: { kind: 'interdiff', from: 'a', to: '@' },
+      toWorkingCopy: true,
+    }),
+  ).toBe(false)
   expect(commentsAllowed({ vcs: null, label: 'patch', read: () => '' })).toBe(false)
 })

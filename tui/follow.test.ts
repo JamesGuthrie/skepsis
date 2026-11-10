@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import * as Diff from '../core/diff.ts'
-import type { DiffArgs } from '../shared/types.ts'
+import type { DiffSpec } from '../shared/types.ts'
 import { isolateVcsConfig, run as exec } from '../testUtil.ts'
 
 // Delegates to the mock getDiff override when a test installs one.
@@ -45,12 +45,12 @@ afterAll(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-const source: DiffArgs = {
+const source: DiffSpec = {
   vcs: 'git',
-  args: ['HEAD'],
+  range: { kind: 'fromTo', from: 'HEAD', to: 'workingCopy' },
   toWorkingCopy: true,
   files: [],
-  endpoints: { left: 'HEAD', right: 'workingCopy' },
+  displayArgs: ['HEAD'],
 }
 
 const lines = (from: number, to: number, change: Record<number, string> = {}) =>
@@ -244,7 +244,13 @@ it('ignores jj pager formatting differences (renames, escaped ANSI, show header)
   const run = await open(piped, { height: 24 })
   let current = polled
   diffs.getDiff = async () => ({ patch: current, fileHashes: {} })
-  const jjSource: DiffArgs = { ...source, vcs: 'jj' }
+  const jjSource: DiffSpec = {
+    vcs: 'jj',
+    range: { kind: 'single', rev: '@' },
+    toWorkingCopy: true,
+    files: [],
+    displayArgs: ['-r', '@'],
+  }
   try {
     const follow = new Follow(run.app, jjSource, tmp, 4, piped)
     await follow.check()

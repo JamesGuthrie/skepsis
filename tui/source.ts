@@ -13,7 +13,7 @@
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { buildDiffSource } from '../core/diffSource.ts'
-import type { DiffArgs } from '../shared/types.ts'
+import type { DiffSpec } from '../shared/types.ts'
 
 /** jj options that take a value in the next argument (from jjr). */
 const VALUED = new Set([
@@ -187,8 +187,8 @@ function macCommandLine(pid: number): string[] | undefined {
   return args.length === argc ? args : undefined
 }
 
-/** Infers a runnable DiffArgs in `cwd` from the parent process's command line, if supported. */
-export function parentDiff(cwd: string): DiffArgs | undefined {
+/** Infers a runnable DiffSpec in `cwd` from the parent process's command line, if supported. */
+export function parentDiff(cwd: string): DiffSpec | undefined {
   const argv = commandLine(process.ppid)
   const flags = argv && jjFlags(argv)
   if (!flags) return undefined

@@ -14,7 +14,7 @@ import { zValidator } from '@hono/zod-validator'
 import { basename, join } from 'node:path'
 import type { DiffSource } from '../shared/types.ts'
 import { diffPaths, getDiff, patchHash } from '../core/diff.ts'
-import { commentsAllowed } from '../core/diffSource.ts'
+import { commentsAllowed, isInterdiff } from '../core/diffSource.ts'
 import { displayCommand } from '../core/displayCommand.ts'
 import { getFileContents } from '../core/fileContents.ts'
 import { getGeneratedFiles } from '../core/generated.ts'
@@ -136,12 +136,15 @@ export async function buildApp(opts: BuildOptions): Promise<App> {
   })
 
   const commentsEnabled = commentsAllowed(diffSource)
-  const expandable = diffSource.vcs !== null && diffSource.endpoints !== null
   const source =
-    diffSource.vcs === null ? 'patch' : diffSource.interdiff ? 'interdiff' : diffSource.vcs
+    diffSource.vcs === null
+      ? 'patch'
+      : isInterdiff(diffSource)
+        ? 'interdiff'
+        : diffSource.vcs
 
   app.get('/api/diff', async (c) => {
-    const { patch, fileHashes } = await runDiff()
+    const { patch, fileHashes, snapshot } = await runDiff()
     const files = Object.keys(fileHashes)
     const [viewed, generated, commentSyntaxes] = await Promise.all([
       loadViewed(cwd, fileHashes),
@@ -155,7 +158,7 @@ export async function buildApp(opts: BuildOptions): Promise<App> {
       cwd,
       source,
       commentsEnabled,
-      expandable,
+      snapshot,
       fileHashes,
       patchHash: patchHash(patch),
       poll,
@@ -189,12 +192,12 @@ export async function buildApp(opts: BuildOptions): Promise<App> {
   })
 
   app.get('/api/file-contents', zValidator('query', fileContentsQuerySchema), async (c) => {
-    const { path, oldPath } = c.req.valid('query')
+    const { path, oldPath, snapshot } = c.req.valid('query')
     if (diffSource.vcs === null)
       throw new HTTPException(400, { message: 'A patch has no files to read' })
     await requireInDiff(path)
     if (oldPath) await requireInDiff(oldPath)
-    const contents = await getFileContents(diffSource, cwd, path, oldPath)
+    const contents = await getFileContents(diffSource.vcs, cwd, snapshot, path, oldPath)
     return c.json(contents satisfies FileContentsResponse)
   })
 
