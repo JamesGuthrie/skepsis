@@ -180,8 +180,8 @@ jj and git pager setup.
 
 ### Reviewing with your coding agent
 
-Ask a Claude Code or Codex session to start skepsis in the background with
-`--agent-session`:
+Ask a Claude Code, Codex or Antigravity session to start skepsis in the
+background with `--agent-session`:
 
 ```sh
 npx @oxide/skepsis --agent-session
@@ -190,11 +190,12 @@ npx @oxide/skepsis --agent-session
 The comment box then gets a **Send** button that sends the comment to that
 session, and the agent answers in the page, under your comment, where you can
 follow up. skepsis finds the session through the variables the agent sets in
-the commands it runs (`CLAUDE_CODE_MESSAGING_SOCKET` or `CODEX_THREAD_ID`), so
-it has to be the agent that starts it. It is `--send` and `--replies` (below)
-with the delivery built in, and can't be combined with either. When one agent
-runs inside the other, both variables are set and skepsis can't tell which
-session to use, so use `--send` with one of the recipes below instead.
+the commands it runs (`CLAUDE_CODE_MESSAGING_SOCKET`, `CODEX_THREAD_ID` or
+`ANTIGRAVITY_CONVERSATION_ID`), so it has to be the agent that starts it. It is
+`--send` and `--replies` (below) with the delivery built in, and can't be
+combined with either. When one agent runs inside another, more than one variable
+is set and skepsis can't tell which session to use, so use `--send` with one of
+the recipes below instead.
 
 ### Sending comments to another program
 
@@ -227,6 +228,9 @@ SKEPSIS_SEND='jq -c "{type:\"user\",message:{role:\"user\",content:.prompt}}" | 
 
 # Codex. CODEX_THREAD_ID is likewise only set inside the session
 SKEPSIS_SEND='codex queue --thread "$CODEX_THREAD_ID" --message "$(jq -r .prompt)"'
+
+# Antigravity. ANTIGRAVITY_CONVERSATION_ID is likewise only set inside the session
+SKEPSIS_SEND='agentapi send-message -- "$ANTIGRAVITY_CONVERSATION_ID" "$(jq -r .prompt)"'
 
 # a tmux pane named review, pasted so newlines don't submit early
 SKEPSIS_SEND='jq -r .prompt | tmux load-buffer -b skepsis - && tmux paste-buffer -p -d -b skepsis -t review && tmux send-keys -t review Enter'

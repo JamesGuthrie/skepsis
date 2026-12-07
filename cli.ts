@@ -19,7 +19,12 @@ import { DEFAULT_TAB_SIZE, LOOPBACK } from './shared/types.ts'
 import type { DiffSource, PatchSource } from './shared/types.ts'
 import { postReply } from './core/reply.ts'
 import type { ReplyToken } from './core/reply.ts'
-import { CLAUDE_CODE_SOCKET_VAR, CODEX_THREAD_VAR, detectAgent } from './server/agent.ts'
+import {
+  ANTIGRAVITY_CONVERSATION_VAR,
+  CLAUDE_CODE_SOCKET_VAR,
+  CODEX_THREAD_VAR,
+  detectAgent,
+} from './server/agent.ts'
 import type { Replies, SendTarget } from './server/main.ts'
 
 function parsePort(value: string): number {
@@ -97,7 +102,7 @@ const program = new Command()
   )
   .option(
     '--agent-session',
-    'send comments to the Claude Code or Codex session that runs skepsis, which answers in the page',
+    'send comments to the Claude Code, Codex or Antigravity session that runs skepsis, which answers in the page',
   )
   .option(
     '--reply <comment-id>',
@@ -126,9 +131,9 @@ const program = new Command()
       'With --replies too, each comment ends with a `skepsis --reply` command\n' +
       'the agent runs to answer it in the page, under the comment.\n\n' +
       'With --agent-session, Send goes to the agent session skepsis runs in\n' +
-      '(found through CLAUDE_CODE_MESSAGING_SOCKET or CODEX_THREAD_ID), with\n' +
-      'replies on. The agent should start skepsis in the background, since it\n' +
-      'runs until stopped.',
+      `(found through ${CLAUDE_CODE_SOCKET_VAR}, ${CODEX_THREAD_VAR} or\n` +
+      `${ANTIGRAVITY_CONVERSATION_VAR}), with replies on. The agent should start\n` +
+      'skepsis in the background, since it runs until stopped.',
   )
   .parse()
 
@@ -351,15 +356,20 @@ function agentTarget(): SendTarget {
   switch (session.kind) {
     case 'noSession':
       return fail(
-        `--agent-session needs to run inside a Claude Code or Codex session\n` +
-          `(neither ${CLAUDE_CODE_SOCKET_VAR} nor ${CODEX_THREAD_VAR} is set).`,
+        `--agent-session needs to run inside a Claude Code, Codex or Antigravity session\n` +
+          `(none of ${CLAUDE_CODE_SOCKET_VAR}, ${CODEX_THREAD_VAR} or ${ANTIGRAVITY_CONVERSATION_VAR} is set).`,
       )
-    case 'ambiguous':
+    case 'ambiguous': {
+      const vars =
+        session.vars.length === 2
+          ? `both ${session.vars[0]} and ${session.vars[1]}`
+          : `${session.vars.slice(0, -1).join(', ')} and ${session.vars.at(-1)}`
       return fail(
-        `--agent-session found both ${CLAUDE_CODE_SOCKET_VAR} and ${CODEX_THREAD_VAR},\n` +
+        `--agent-session found ${vars},\n` +
           `so it can't tell which session started skepsis. Use --send with a\n` +
           `recipe from the README instead.`,
       )
+    }
     default:
       return { kind: 'agent', session, replies }
   }

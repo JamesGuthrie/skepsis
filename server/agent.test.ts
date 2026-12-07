@@ -13,7 +13,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { detectAgent, sendToAgent } from './agent.ts'
-import type { AgentSession, CodexThreadId, SocketPath } from './agent.ts'
+import type {
+  AgentSession,
+  AntigravityConversationId,
+  CodexThreadId,
+  SocketPath,
+} from './agent.ts'
 
 const dir = await mkdtemp(join(tmpdir(), 'skepsis-agent-'))
 
@@ -29,15 +34,50 @@ describe('detectAgent', () => {
       { kind: 'claudeCode', socket: '/tmp/cc.sock' },
     ],
     [{ CODEX_THREAD_ID: 't1' }, { kind: 'codex', thread: 't1' }],
+    [{ ANTIGRAVITY_CONVERSATION_ID: 'c1' }, { kind: 'antigravity', conversation: 'c1' }],
     [
       { CLAUDE_CODE_MESSAGING_SOCKET: '/tmp/cc.sock', CODEX_THREAD_ID: 't1' },
-      { kind: 'ambiguous' },
+      { kind: 'ambiguous', vars: ['CLAUDE_CODE_MESSAGING_SOCKET', 'CODEX_THREAD_ID'] },
+    ],
+    [
+      { CODEX_THREAD_ID: 't1', ANTIGRAVITY_CONVERSATION_ID: 'c1' },
+      { kind: 'ambiguous', vars: ['CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID'] },
+    ],
+    [
+      {
+        CLAUDE_CODE_MESSAGING_SOCKET: '/tmp/cc.sock',
+        CODEX_THREAD_ID: 't1',
+        ANTIGRAVITY_CONVERSATION_ID: 'c1',
+      },
+      {
+        kind: 'ambiguous',
+        vars: [
+          'CLAUDE_CODE_MESSAGING_SOCKET',
+          'CODEX_THREAD_ID',
+          'ANTIGRAVITY_CONVERSATION_ID',
+        ],
+      },
     ],
     [
       { CLAUDE_CODE_MESSAGING_SOCKET: '', CODEX_THREAD_ID: 't1' },
       { kind: 'codex', thread: 't1' },
     ],
-    [{ CLAUDE_CODE_MESSAGING_SOCKET: '', CODEX_THREAD_ID: '' }, { kind: 'noSession' }],
+    [
+      {
+        CLAUDE_CODE_MESSAGING_SOCKET: '',
+        CODEX_THREAD_ID: '',
+        ANTIGRAVITY_CONVERSATION_ID: 'c1',
+      },
+      { kind: 'antigravity', conversation: 'c1' },
+    ],
+    [
+      {
+        CLAUDE_CODE_MESSAGING_SOCKET: '',
+        CODEX_THREAD_ID: '',
+        ANTIGRAVITY_CONVERSATION_ID: '',
+      },
+      { kind: 'noSession' },
+    ],
   ])('%j', (env, expected) => {
     expect(detectAgent(env)).toEqual(expected)
   })
@@ -107,15 +147,14 @@ describe('sendToAgent with Claude Code', () => {
   })
 })
 
-describe('sendToAgent with Codex', () => {
-  /** A fake `codex` first on PATH that records its argv, cwd and SKEPSIS_*
-   *  variables, then writes `stderr` and exits with `code` */
-  async function fakeCodex({ code = 0, stderr = '' } = {}) {
-    const bin = await mkdtemp(join(dir, 'bin-'))
-    const out = join(bin, 'out.json')
-    await writeFile(
-      join(bin, 'codex'),
-      `#!/usr/bin/env node
+/** A fake binary first on PATH that records its argv, cwd and SKEPSIS_*
+ *  variables, then writes `stderr` and exits with `code`. */
+async function fakeBin(name: string, { code = 0, stderr = '' } = {}) {
+  const bin = await mkdtemp(join(dir, 'bin-'))
+  const out = join(bin, 'out.json')
+  await writeFile(
+    join(bin, name),
+    `#!/usr/bin/env node
 require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({
   argv: process.argv.slice(2),
   cwd: process.cwd(),
@@ -125,23 +164,24 @@ require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({
 process.stderr.write(${JSON.stringify(stderr)})
 process.exit(${code})
 `,
-    )
-    await chmod(join(bin, 'codex'), 0o755)
-    const env = { ...opts.env, PATH: `${bin}:${process.env['PATH']}` }
-    const recorded = async () =>
-      JSON.parse(await readFile(out, 'utf8')) as {
-        argv: string[]
-        cwd: string
-        url: string
-        root: string
-      }
-    return { runOpts: { ...opts, env }, recorded }
-  }
+  )
+  await chmod(join(bin, name), 0o755)
+  const env = { ...opts.env, PATH: `${bin}:${process.env['PATH']}` }
+  const recorded = async () =>
+    JSON.parse(await readFile(out, 'utf8')) as {
+      argv: string[]
+      cwd: string
+      url: string
+      root: string
+    }
+  return { runOpts: { ...opts, env }, recorded }
+}
 
+describe('sendToAgent with Codex', () => {
   const session: AgentSession = { kind: 'codex', thread: 'thread-1' as CodexThreadId }
 
   it('queues the prompt on the thread as one argument', async () => {
-    const { runOpts, recorded } = await fakeCodex()
+    const { runOpts, recorded } = await fakeBin('codex')
     expect(await sendToAgent(session, prompt, runOpts)).toEqual({ ok: true, output: '' })
     const r = await recorded()
     expect(r.argv).toEqual(['queue', '--thread', 'thread-1', '--message', prompt])
@@ -151,10 +191,38 @@ process.exit(${code})
   })
 
   it('reports stderr when codex fails', async () => {
-    const { runOpts } = await fakeCodex({ code: 1, stderr: 'no such thread\n' })
+    const { runOpts } = await fakeBin('codex', { code: 1, stderr: 'no such thread\n' })
     expect(await sendToAgent(session, prompt, runOpts)).toEqual({
       ok: false,
       error: 'no such thread',
+    })
+  })
+})
+
+describe('sendToAgent with Antigravity', () => {
+  const session: AgentSession = {
+    kind: 'antigravity',
+    conversation: 'conv-1' as AntigravityConversationId,
+  }
+
+  it('sends the prompt to the conversation via agentapi', async () => {
+    const { runOpts, recorded } = await fakeBin('agentapi')
+    expect(await sendToAgent(session, prompt, runOpts)).toEqual({ ok: true, output: '' })
+    const r = await recorded()
+    expect(r.argv).toEqual(['send-message', '--', 'conv-1', prompt])
+    expect(r.cwd).toBe(await realpath(dir))
+    expect(r.url).toBe('http://localhost:1')
+    expect(r.root).toBe(dir)
+  })
+
+  it('reports stderr when agentapi fails', async () => {
+    const { runOpts } = await fakeBin('agentapi', {
+      code: 1,
+      stderr: 'connection refused\n',
+    })
+    expect(await sendToAgent(session, prompt, runOpts)).toEqual({
+      ok: false,
+      error: 'connection refused',
     })
   })
 })
