@@ -81,6 +81,18 @@ import {
   shortQuote,
 } from '../shared/reviewComments.ts'
 import { diffChanges, type FileChange } from './diffChanges.ts'
+import {
+  buildDiffSizeMeters,
+  buildMeterSpriteSymbols,
+  folderDiffSizeMeter,
+  formatDiffStatsTitle,
+  METER_ICON_HEIGHT,
+  METER_ICON_WIDTH,
+  meterSymbolId,
+  type DiffSizeMeterSet,
+  type FileDiffStats,
+  type FileMeterEntry,
+} from './diffSizeMeter.ts'
 import { lineText as diffLineText, relocateLine } from './lineAnchor.ts'
 import { closeLine, openLineAt, selectionAnchor, textRange } from './textSelection.ts'
 
@@ -453,6 +465,7 @@ const TREE_ICONS = {
     '<symbol id="skepsis-check" viewBox="0 0 16 16"><path fill="currentColor" d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></symbol>' +
     '<symbol id="skepsis-thread-unread" viewBox="0 0 16 16"><path fill="currentColor" fill-rule="evenodd" d="M1 2.75C1 1.784 1.784 1 2.75 1h10.5c.966 0 1.75.784 1.75 1.75v7.5A1.75 1.75 0 0 1 13.25 12H9.06l-2.573 2.573A1.457 1.457 0 0 1 4 13.543V12H2.75A1.75 1.75 0 0 1 1 10.25z"/></symbol>' +
     '<symbol id="skepsis-thread-read" viewBox="0 0 16 16"><path fill="currentColor" d="M1 2.75C1 1.784 1.784 1 2.75 1h10.5c.966 0 1.75.784 1.75 1.75v7.5A1.75 1.75 0 0 1 13.25 12H9.06l-2.573 2.573A1.458 1.458 0 0 1 4 13.543V12H2.75A1.75 1.75 0 0 1 1 10.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h4.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></symbol>' +
+    buildMeterSpriteSymbols() +
     '</svg>',
 } as const
 
@@ -475,6 +488,18 @@ const VIEWED_DECORATION = {
   title: 'Viewed',
 } as const satisfies FileTreeRowDecoration
 
+function meterDecoration(entry: FileMeterEntry): FileTreeRowDecoration {
+  return {
+    icon: {
+      name: meterSymbolId(entry.meter),
+      width: METER_ICON_WIDTH,
+      height: METER_ICON_HEIGHT,
+      viewBox: `0 0 ${METER_ICON_WIDTH} ${METER_ICON_HEIGHT}`,
+    },
+    title: formatDiffStatsTitle(entry.additions, entry.deletions),
+  }
+}
+
 // Shadow-root CSS the --trees-* hooks can't express: the search box sits
 // flush against the top (the library only pads it horizontally, by
 // --trees-padding-inline = 16px, so 12px reads as even with the sides), and
@@ -495,6 +520,10 @@ const TREE_CSS = `
     input {
       font-size: 16px;
     }
+  }
+  [data-item-section="decoration"] > span {
+    min-width: ${METER_ICON_WIDTH}px;
+    justify-content: center;
   }
   [data-item-section="decoration"]:has(use[href^="#skepsis-thread"]) {
     color: var(--trees-fg-muted);
@@ -1404,6 +1433,7 @@ function FileTreePanel({
   gitStatus,
   viewed,
   threads,
+  meters,
   focusedFile,
   onSelectFile,
   onSelectThread,
@@ -1415,6 +1445,8 @@ function FileTreePanel({
   // Files with sent comments, shown with a bubble. An unread one outranks
   // the check, a read one doesn't.
   threads: ReadonlyMap<string, ThreadState>
+  // Relative diff-size meters for unviewed files and collapsed folders.
+  meters: DiffSizeMeterSet
   // A file row's bubble was clicked
   onSelectThread: (path: string) => void
   focusedFile: string | null
@@ -1428,6 +1460,7 @@ function FileTreePanel({
   onSelectFileRef.current = onSelectFile
   const viewedRef = useRef(viewed)
   const threadsRef = useRef(threads)
+  const metersRef = useRef(meters)
   // Presorted prepared input keeps the caller's order; see compareTreeOrder.
   const preparedInput = useMemo(() => preparePresortedFileTreeInput(paths), [paths])
   const { model } = useFileTree({
@@ -1445,12 +1478,16 @@ function FileTreePanel({
         const thread = threadsRef.current.get(item.path)
         if (thread === 'unread') return THREAD_DECORATION.unread
         if (viewedRef.current.has(item.path)) return VIEWED_DECORATION
-        return thread ? THREAD_DECORATION.read : null
+        if (thread) return THREAD_DECORATION.read
+        const entry = metersRef.current.files.get(item.path)
+        return entry ? meterDecoration(entry) : null
       }
       // An open folder shows its files' own rows instead.
       if (row.isExpanded) return null
       const thread = folderThreadState(threadsRef.current, item.path)
-      return thread ? THREAD_DECORATION[thread] : null
+      if (thread) return THREAD_DECORATION[thread]
+      const entry = folderDiffSizeMeter(metersRef.current, item.path)
+      return entry ? meterDecoration(entry) : null
     },
     onSelectionChange: (selected) => {
       if (syncingRef.current || selected.length !== 1) return
@@ -1476,8 +1513,9 @@ function FileTreePanel({
   useEffect(() => {
     viewedRef.current = viewed
     threadsRef.current = threads
+    metersRef.current = meters
     model.setIcons(TREE_ICONS) // re-render rows (see TREE_ICONS)
-  }, [model, viewed, threads])
+  }, [model, viewed, threads, meters])
 
   useEffect(() => {
     if (!focusedFile || !model.getItem(focusedFile)) return
@@ -2319,6 +2357,16 @@ function DiffView() {
       treeStatus: status,
     }
   }, [patch])
+  const generatedFiles = data?.generated
+  const treeMeters = useMemo(() => {
+    const generated = new Set(generatedFiles)
+    const stats = new Map<string, FileDiffStats>()
+    for (const f of patchFiles) {
+      const { additions, deletions } = getFileStats(f)
+      stats.set(f.name, { additions, deletions, generated: generated.has(f.name) })
+    }
+    return buildDiffSizeMeters(stats)
+  }, [patchFiles, generatedFiles])
   const nextPatch = nextDiff?.patch
   const changes = useMemo(() => {
     if (nextPatch === undefined) return null
@@ -3794,6 +3842,7 @@ function DiffView() {
               gitStatus={treeStatus}
               viewed={viewedFiles}
               threads={threadFiles}
+              meters={treeMeters}
               onSelectThread={onTreeThread}
               focusedFile={effectiveFocused}
               onSelectFile={onTreeSelect}
