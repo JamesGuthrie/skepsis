@@ -192,3 +192,32 @@ describe('--patch', () => {
     })
   })
 })
+
+describe('-C / --cwd', () => {
+  it('runs the diff in the target directory from outside the repo', async () => {
+    const data = await fetchDiffIn(tmp, ['--no-poll', '-C', repo, '-r', '@'])
+    expect(Object.keys(data.fileHashes).toSorted()).toEqual(['f.txt'])
+    expect(data.patch).toContain('+d')
+  })
+
+  it('resolves file paths relative to -C', async () => {
+    const data = await fetchDiffIn(tmp, ['--no-poll', '--cwd', repo, '-r', '@', 'f.txt'])
+    expect(Object.keys(data.fileHashes)).toEqual(['f.txt'])
+  })
+
+  it('rejects a nonexistent path or a file', async () => {
+    const missing = await runCli(['-C', join(tmp, 'nope')], tmp)
+    expect(missing.code).toBe(1)
+    expect(missing.stderr).toContain('no such directory')
+
+    const notDir = await runCli(['-C', join(repo, 'f.txt')], tmp)
+    expect(notDir.code).toBe(1)
+    expect(notDir.stderr).toContain('not a directory')
+  })
+
+  it('refuses to combine -C with --patch', async () => {
+    const { code, stderr } = await runCli(['-C', repo, '--patch', 'x.diff'], tmp)
+    expect(code).toBe(1)
+    expect(stderr).toContain("--patch can't be combined with -C")
+  })
+})

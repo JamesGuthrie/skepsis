@@ -8,8 +8,8 @@
  */
 
 import { spawn } from 'child_process'
-import { existsSync, readFile } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFile, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { isatty } from 'node:tty'
 import { promisify } from 'node:util'
 import { Command, InvalidArgumentError, Option } from '@commander-js/extra-typings'
@@ -53,6 +53,10 @@ const program = new Command()
     'Show how the change in --to differs from the change in --from (jj only)',
   )
   .option('--git', 'force git mode (skip jj detection)')
+  .option(
+    '-C, --cwd <dir>',
+    'run as if started in this directory (files are relative to it)',
+  )
   .option('--patch <file>', 'show this patch instead of running jj or git (- for stdin)')
   .option(
     '--tui',
@@ -96,8 +100,8 @@ const program = new Command()
       '`skepsis on <url> (<diff command>)`, for scripts that start it in the\n' +
       'background with --no-open. The URL ends in a per-run #token= the page\n' +
       'needs, so open it whole.\n\n' +
-      'With --send, the comment box sends to `sh -c <command>`, run in this\n' +
-      'directory, with the comment as one JSON object on stdin (its `prompt`\n' +
+      'With --send, the comment box sends to `sh -c <command>`, run in the\n' +
+      'working directory (-C), with the comment as one JSON object on stdin (its `prompt`\n' +
       'field has it all as plain text). Exit 0 means delivered; anything else,\n' +
       'or taking over 10 s, is an error, and stderr is shown.\n' +
       'See the README for the fields and recipes.',
@@ -111,17 +115,38 @@ function fail(message: string): never {
   process.exit(1)
 }
 
+function resolveCwd(dir: string | undefined): string {
+  if (dir === undefined) return process.cwd()
+  const resolved = resolve(dir)
+  let stat
+  try {
+    stat = statSync(resolved)
+  } catch (err) {
+    const { code, message } = err as NodeJS.ErrnoException
+    const reason =
+      code === 'ENOENT'
+        ? 'no such directory'
+        : code === 'ENOTDIR'
+          ? 'not a directory'
+          : message
+    fail(`-C ${dir}: ${reason}`)
+  }
+  if (!stat.isDirectory()) fail(`-C ${dir}: not a directory`)
+  return resolved
+}
+
 const hostname = opts.host
 // An empty --open-cmd means the system opener. An empty --send turns sending
 // off.
 const openCmd = opts.openCmd || null
 const send = opts.send || null
-const cwd = process.cwd()
+const cwd = opts.patch === undefined ? resolveCwd(opts.cwd) : process.cwd()
 const files = program.processedArgs[0]
 
 function resolveDiffSource(): DiffSource {
   if (opts.patch !== undefined) {
     const given = [
+      opts.cwd !== undefined && '-C',
       opts.revisions && '-r',
       opts.from && '-f',
       opts.to && '-t',
@@ -185,6 +210,7 @@ async function startTui() {
   // As a pager, read the patch on stdin unless flags or paths choose the diff.
   const choosesDiff =
     opts.patch !== undefined ||
+    opts.cwd !== undefined ||
     opts.revisions ||
     opts.from ||
     opts.to ||

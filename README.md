@@ -126,6 +126,7 @@ skepsis -r main..my-branch       # review commits on my-branch
 skepsis -r HEAD~5..HEAD          # review the last 5 commits
 skepsis -f v1.2.0 -t v1.3.0      # compare two tags
 skepsis --git                    # force git in a jj-colocated repo
+skepsis -C ~/src/other a.ts      # review ~/src/other/a.ts without cd-ing
 ```
 
 ### Patches
@@ -146,7 +147,7 @@ the file works like a change to the working copy. It reads a patch on stdin
 once and doesn't check it for changes. A patch has no working copy to write
 comments into and no full files to expand, so inline comments and line
 expansion are off. Viewed marks and `--send` work as usual. `--patch` can't be
-combined with `-r`, `-f`, `-t`, `--interdiff`, `--git`, or paths.
+combined with `-C`, `-r`, `-f`, `-t`, `--interdiff`, `--git`, or paths.
 
 ### In the terminal
 
